@@ -1,17 +1,20 @@
+from datetime import timedelta
+
 from django.contrib import messages
-from django.db import transaction
 from django.db.models import ProtectedError, Q
-from django.shortcuts import redirect, render
+from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse_lazy
+from django.utils import timezone
 from django.views import View
 from django.views.generic import CreateView, DeleteView, DetailView, ListView, UpdateView
 
-from inventario.models import MovimientoStock
-from inventario.servicios import registrar_movimiento
 from usuarios.views import AdminRequeridoMixin
 
 from .forms import CompraForm, DetalleCompraFormSet, ProveedorForm
-from .models import Compra, Proveedor
+from .models import Compra, DetalleCompra, Proveedor
+from .servicios import CompraInvalida, anular_compra, registrar_compra
+
+DIAS_AVISO_VENCIMIENTO = 30
 
 
 # ---------------------------------------------------------------- Proveedores
@@ -24,7 +27,7 @@ class ProveedorListaView(AdminRequeridoMixin, ListView):
         qs = Proveedor.objects.all()
         q = self.request.GET.get('q', '').strip()
         if q:
-            qs = qs.filter(Q(nombre__icontains=q) | Q(contacto__icontains=q) | Q(correo__icontains=q))
+            qs = qs.filter(Q(nombre__icontains=q) | Q(rut__icontains=q) | Q(contacto__icontains=q) | Q(correo__icontains=q))
         return qs
 
 
@@ -86,15 +89,7 @@ class CompraCrearView(AdminRequeridoMixin, View):
         form = CompraForm(request.POST)
         formset = DetalleCompraFormSet(request.POST, instance=Compra())
         if form.is_valid() and formset.is_valid():
-            with transaction.atomic():
-                compra = form.save(commit=False)
-                compra.registrada_por = request.user
-                compra.save()
-                formset.instance = compra
-                detalles = formset.save()
-                for d in detalles:
-                    registrar_movimiento(d.producto, MovimientoStock.Tipo.ENTRADA, d.cantidad, f'Compra {compra.pk}',
-                                         request.user)
+            compra = registrar_compra(form.save(commit=False), formset, request.user)
             messages.success(request, 'Compra registrada y stock actualizado.')
             return redirect('compras:compra_detalle', pk=compra.pk)
         return render(request, self.template_name, {'form': form, 'formset': formset})
@@ -105,4 +100,43 @@ class CompraDetalleView(AdminRequeridoMixin, DetailView):
     template_name = 'compras/compra_detalle.html'
 
     def get_queryset(self):
-        return Compra.objects.select_related('proveedor', 'registrada_por').prefetch_related('detalles__producto')
+        return (Compra.objects.select_related('proveedor', 'registrada_por', 'anulada_por')
+                .prefetch_related('detalles__producto'))
+
+
+class CompraAnularView(AdminRequeridoMixin, View):
+    """Anula una compra digitada por error y resta del stock lo que había sumado."""
+
+    def post(self, request, pk):
+        get_object_or_404(Compra, pk=pk)
+        try:
+            anulada = anular_compra(pk, request.user, request.POST.get('motivo'))
+        except CompraInvalida as e:
+            messages.error(request, str(e))
+            return redirect('compras:compra_detalle', pk=pk)
+        if anulada:
+            messages.success(request, 'Compra anulada y stock corregido.')
+        else:
+            messages.info(request, 'La compra ya estaba anulada.')
+        return redirect('compras:compra_detalle', pk=pk)
+
+
+class VencimientosView(AdminRequeridoMixin, ListView):
+    """Lotes comprados que vencen pronto (o ya vencieron) de productos que aún tienen stock."""
+    template_name = 'compras/vencimientos.html'
+    paginate_by = 20
+
+    def get_queryset(self):
+        hoy = timezone.localdate()
+        self.dias = DIAS_AVISO_VENCIMIENTO
+        return (DetalleCompra.objects
+                .filter(fecha_vencimiento__isnull=False, fecha_vencimiento__lte=hoy + timedelta(days=self.dias),
+                        compra__estado=Compra.Estado.VIGENTE, producto__activo=True, producto__stock__gt=0)
+                .select_related('producto', 'compra__proveedor')
+                .order_by('fecha_vencimiento', 'producto__nombre'))
+
+    def get_context_data(self, **kwargs):
+        ctx = super().get_context_data(**kwargs)
+        ctx['hoy'] = timezone.localdate()
+        ctx['dias'] = self.dias
+        return ctx

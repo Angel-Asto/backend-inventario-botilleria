@@ -8,11 +8,13 @@ Las contraseñas se leen de DEMO_ADMIN_PASSWORD y DEMO_WORKER_PASSWORD (archivo 
 """
 import json
 import os
+from datetime import timedelta
 from pathlib import Path
 
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
+from django.utils import timezone
 
 from compras.models import Compra, DetalleCompra, Proveedor
 from inventario.models import MovimientoStock
@@ -32,9 +34,9 @@ USUARIOS = [  # (username, nombre, apellido, rol, variable de entorno)
     ('admin_demo', 'Ana', 'Administradora', Usuario.Rol.ADMIN, 'DEMO_ADMIN_PASSWORD'),
     ('trabajador_demo', 'Tomás', 'Cajero', Usuario.Rol.TRABAJADOR, 'DEMO_WORKER_PASSWORD'),
 ]
-PROVEEDORES = [  # (nombre, teléfono o contacto, correo)
-    ('Distribuidora Central', '+56 9 1111 2222', 'pedidos@distribuidoracentral.example'),
-    ('Viña del Valle', '+56 9 3333 4444', 'ventas@vinadelvalle.example'),
+PROVEEDORES = [  # (nombre, RUT ficticio con dígito verificador válido, teléfono o contacto, correo)
+    ('Distribuidora Central', '76123456-0', '+56 9 1111 2222', 'pedidos@distribuidoracentral.example'),
+    ('Viña del Valle', '77654321-7', '+56 9 3333 4444', 'ventas@vinadelvalle.example'),
 ]
 # Stock con el que parte cada producto (código de barras -> unidades); algunos quedan bajo el mínimo a propósito.
 STOCK_INICIAL = {
@@ -98,16 +100,22 @@ class Command(BaseCommand):
         return productos
 
     def _proveedores(self):
-        return [Proveedor.objects.update_or_create(nombre=n, defaults={'contacto': c, 'correo': e})[0]
-                for n, c, e in PROVEEDORES]
+        return [Proveedor.objects.update_or_create(nombre=n, defaults={'rut': r, 'contacto': c, 'correo': e})[0]
+                for n, r, c, e in PROVEEDORES]
 
     def _compra_y_venta(self, usuarios, productos, proveedores):
         admin, cajero = usuarios['admin_demo'], usuarios['trabajador_demo']
         if not Compra.objects.filter(proveedor=proveedores[0], registrada_por=admin).exists():
-            compra = Compra.objects.create(proveedor=proveedores[0], registrada_por=admin)
-            for codigo, cantidad in (('7800000000016', 24), ('7800000000085', 12)):
-                DetalleCompra.objects.create(compra=compra, producto=productos[codigo], cantidad=cantidad)
-                registrar_movimiento(productos[codigo], MovimientoStock.Tipo.ENTRADA, cantidad, f'Compra {compra.pk}', admin)
+            compra = Compra.objects.create(proveedor=proveedores[0], registrada_por=admin,
+                                           tipo_documento=Compra.TipoDocumento.FACTURA, numero_documento='1001')
+            # (código, cantidad, costo unitario = 60 % del precio de venta, días para vencer o None)
+            for codigo, cantidad, dias in (('7800000000016', 24, 20), ('7800000000085', 12, None)):
+                p = productos[codigo]
+                vence = timezone.localdate() + timedelta(days=dias) if dias else None
+                DetalleCompra.objects.create(compra=compra, producto=p, cantidad=cantidad,
+                                             costo_unitario=p.precio * 6 // 10, fecha_vencimiento=vence)
+                registrar_movimiento(p, MovimientoStock.Tipo.ENTRADA, cantidad, f'Compra {compra.pk}', admin,
+                                     compra=compra)
             self.stdout.write(f'Creada compra de ejemplo N° {compra.pk}.')
         if not Venta.objects.filter(usuario=cajero).exists():
             venta = registrar_venta(cajero, {'7800000000016': 2, '7800000000115': 1}, Venta.MedioPago.EFECTIVO,

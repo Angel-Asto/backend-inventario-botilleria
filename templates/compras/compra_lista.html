@@ -1,21 +1,28 @@
 {% extends 'base.html' %}
+{% load formato %}
 {% block titulo %}Compras | Botillería{% endblock %}
 {% block contenido %}
 <div class="d-flex justify-content-between align-items-center mb-3">
   <h1 class="h3 m-0">Compras a proveedores</h1>
-  <a class="btn btn-acc" href="{% url 'compras:compra_crear' %}">Registrar compra</a>
+  <div class="d-flex gap-2">
+    <a class="btn btn-outline-secondary" href="{% url 'compras:vencimientos' %}"><i class="bi bi-calendar-x" aria-hidden="true"></i> Por vencer</a>
+    <a class="btn btn-acc" href="{% url 'compras:compra_crear' %}">Registrar compra</a>
+  </div>
 </div>
 <div class="table-responsive">
 <table class="table table-striped align-middle">
-  <thead><tr><th>N°</th><th>Fecha</th><th>Proveedor</th><th>Registrada por</th><th>Unidades</th><th></th></tr></thead>
+  <thead><tr><th>N°</th><th>Fecha</th><th>Proveedor</th><th>Documento</th><th>Registrada por</th><th>Unidades</th><th>Total</th><th></th></tr></thead>
   <tbody>
   {% for c in object_list %}
     <tr>
-      <td>{{ c.pk }}</td><td>{{ c.fecha|date:"d/m/Y" }}</td><td>{{ c.proveedor }}</td><td>{{ c.registrada_por.username|default:"—" }}</td><td>{{ c.total_unidades }}</td>
+      <td>{{ c.pk }}{% if c.anulada %} <span class="badge bg-danger">Anulada</span>{% endif %}</td><td>{{ c.fecha|date:"d/m/Y" }}</td><td>{{ c.proveedor }}</td>
+      <td>{% if c.numero_documento %}{{ c.get_tipo_documento_display }} {{ c.numero_documento }}{% else %}—{% endif %}</td>
+      <td>{{ c.registrada_por.username|default:"—" }}</td><td>{{ c.total_unidades }}</td>
+      <td>{% if c.total is not None %}{{ c.total|pesos }}{% else %}—{% endif %}</td>
       <td class="text-end"><a class="btn btn-sm btn-outline-secondary" href="{% url 'compras:compra_detalle' c.pk %}">Ver</a></td>
     </tr>
   {% empty %}
-    <tr><td colspan="6" class="text-center text-muted">Aún no hay compras.</td></tr>
+    <tr><td colspan="8" class="text-center text-muted">Aún no hay compras.</td></tr>
   {% endfor %}
   </tbody>
 </table>

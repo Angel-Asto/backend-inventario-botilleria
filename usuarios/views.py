@@ -68,7 +68,7 @@ class InicioView(LoginRequiredMixin, TemplateView):
     template_name = 'usuarios/inicio.html'
 
     def get_context_data(self, **kwargs):
-        from django.db.models import Count, F, Sum
+        from django.db.models import Count, Sum
         from django.utils import timezone
 
         from productos.models import Producto
@@ -82,7 +82,7 @@ class InicioView(LoginRequiredMixin, TemplateView):
         hoy = ventas.filter(fecha=timezone.localdate(), estado=Venta.Estado.COMPLETADA)
         resumen = hoy.aggregate(total=Sum('total'), cantidad=Count('id'))
         total, cantidad = resumen['total'] or 0, resumen['cantidad']
-        bajo = Producto.objects.filter(activo=True, stock__lt=F('stock_minimo')).order_by('stock', 'nombre')
+        bajo = Producto.objects.filter(Producto.FILTRO_STOCK_BAJO, activo=True).order_by('stock', 'nombre')
         ctx.update({
             'ventas_hoy_total': total,
             'ventas_hoy_cantidad': cantidad,

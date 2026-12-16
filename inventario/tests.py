@@ -1,5 +1,6 @@
 from django.test import TestCase
 from django.urls import reverse
+from django.utils import timezone
 
 from productos.models import Categoria, Producto
 from usuarios.models import Usuario
@@ -120,18 +121,82 @@ class AjusteStockTests(BaseInventario):
         self.client.login(username='trab', password='x12345678')
         self.assertEqual(self.client.get(self.url).status_code, 403)
 
-    def test_merma_resta_stock_y_queda_en_el_historial(self):
+    def ajuste(self, **datos):
+        return self.client.post(self.url, {'producto': self.p.pk, 'tipo': 'salida', 'cantidad': 2, 'detalle': '', **datos})
+
+    def test_rotura_resta_stock_y_queda_en_el_historial(self):
         self.client.login(username='adm', password='x12345678')
-        r = self.client.post(self.url, {'producto': self.p.pk, 'tipo': 'salida', 'cantidad': 2, 'motivo': 'Botella rota'})
+        r = self.ajuste(tipo_ajuste='rotura', detalle='Botella rota')
         self.assertRedirects(r, reverse('inventario:movimientos'))
         self.p.refresh_from_db()
         self.assertEqual(self.p.stock, 3)
         m = MovimientoStock.objects.get()
-        self.assertEqual((m.motivo, m.usuario), ('Ajuste: Botella rota', self.admin))
+        self.assertEqual((m.tipo_ajuste, m.motivo, m.usuario), ('rotura', 'Ajuste: Rotura - Botella rota', self.admin))
 
-    def test_no_deja_stock_negativo_ni_acepta_motivo_corto(self):
+    def test_tipo_de_ajuste_es_obligatorio_y_de_la_lista(self):
         self.client.login(username='adm', password='x12345678')
-        r = self.client.post(self.url, {'producto': self.p.pk, 'tipo': 'salida', 'cantidad': 6, 'motivo': 'Conteo físico'})
-        self.assertContains(r, 'Stock insuficiente')
-        self.client.post(self.url, {'producto': self.p.pk, 'tipo': 'entrada', 'cantidad': 1, 'motivo': 'x'})
+        self.ajuste(tipo_ajuste='')
+        self.ajuste(tipo_ajuste='se me cayó')
         self.assertEqual(MovimientoStock.objects.count(), 0)
+
+    def test_rotura_vencido_o_robo_no_suman_stock(self):
+        self.client.login(username='adm', password='x12345678')
+        for tipo_ajuste in ('rotura', 'vencido', 'robo'):
+            self.assertContains(self.ajuste(tipo_ajuste=tipo_ajuste, tipo='entrada'), 'solo restan stock')
+        self.ajuste(tipo_ajuste='conteo', tipo='entrada')
+        self.p.refresh_from_db()
+        self.assertEqual(self.p.stock, 7)
+
+    def test_no_deja_stock_negativo(self):
+        self.client.login(username='adm', password='x12345678')
+        self.assertContains(self.ajuste(tipo_ajuste='conteo', cantidad=6), 'Stock insuficiente')
+        self.assertEqual(MovimientoStock.objects.count(), 0)
+
+    def test_reporte_de_perdidas_por_tipo_y_periodo(self):
+        registrar_movimiento(self.ok, 'salida', 3, 'Ajuste: Rotura', tipo_ajuste='rotura')
+        registrar_movimiento(self.ok, 'salida', 4, 'Ajuste: Rotura', tipo_ajuste='rotura')
+        registrar_movimiento(self.ok, 'salida', 5, 'Ajuste: Robo', tipo_ajuste='robo')
+        self.client.login(username='adm', password='x12345678')
+        hoy = timezone.localdate().isoformat()
+        r = self.client.get(reverse('inventario:movimientos'), {'ajuste': 'rotura', 'desde': hoy, 'hasta': hoy})
+        self.assertEqual(r.context['total_unidades'], 7)
+        self.assertContains(r, '7 unidades')
+        r = self.client.get(reverse('inventario:movimientos'), {'ajuste': 'rotura', 'desde': '2000-01-01', 'hasta': '2000-01-31'})
+        self.assertEqual(r.context['total_unidades'], 0)
+
+
+class AlertaStockTests(TestCase):
+    """La alerta incluye el stock igual al mínimo y siempre el stock 0, aunque el mínimo sea 0."""
+
+    @classmethod
+    def setUpTestData(cls):
+        cat = Categoria.objects.create(nombre='Jugos')
+        crear = lambda codigo, stock, minimo: Producto.objects.create(  # noqa: E731
+            categoria=cat, codigo_barras=codigo, nombre=codigo, precio=1000, stock=stock, stock_minimo=minimo)
+        cls.cero_sin_minimo = crear('1', 0, 0)
+        cls.igual_al_minimo = crear('2', 5, 5)
+        cls.bajo_el_minimo = crear('3', 4, 5)
+        cls.sobre_el_minimo = crear('4', 6, 5)
+        cls.sin_minimo_con_stock = crear('5', 3, 0)
+
+    def test_regla_del_modelo_y_del_filtro(self):
+        bajos = set(Producto.objects.filter(Producto.FILTRO_STOCK_BAJO))
+        self.assertEqual(bajos, {self.cero_sin_minimo, self.igual_al_minimo, self.bajo_el_minimo})
+        for p in Producto.objects.all():
+            self.assertEqual(p.stock_bajo, p in bajos, p.codigo_barras)
+
+
+class ServicioOrigenTests(BaseInventario):
+    def test_ajuste_de_salida_no_puede_sumar(self):
+        with self.assertRaises(ValueError):
+            registrar_movimiento(self.p, 'entrada', 1, 'x', tipo_ajuste='rotura')
+        with self.assertRaises(ValueError):
+            registrar_movimiento(self.p, 'salida', 1, 'x', tipo_ajuste='otro')
+        self.assertEqual(MovimientoStock.objects.count(), 0)
+
+    def test_venta_queda_enlazada_al_movimiento(self):
+        from ventas.servicios import registrar_venta
+        v = registrar_venta(self.trab, {'222': 1}, 'efectivo', mayor_edad=True)
+        self.assertEqual(v.movimientos.get().producto, self.ok)
+        self.client.login(username='adm', password='x12345678')
+        self.assertContains(self.client.get(reverse('inventario:movimientos')), reverse('ventas:detalle', args=[v.pk]))

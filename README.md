@@ -8,7 +8,7 @@
   <img src="https://img.shields.io/badge/Bootstrap-5.3-7952B3?style=for-the-badge&logo=bootstrap&logoColor=white" alt="Bootstrap 5.3">
   <img src="https://img.shields.io/badge/SQLite-desarrollo-003B57?style=for-the-badge&logo=sqlite&logoColor=white" alt="SQLite">
   <img src="https://img.shields.io/badge/PostgreSQL-producci%C3%B3n-4169E1?style=for-the-badge&logo=postgresql&logoColor=white" alt="PostgreSQL">
-  <img src="https://img.shields.io/badge/Pruebas-118%20OK-15803D?style=for-the-badge" alt="118 pruebas">
+  <img src="https://img.shields.io/badge/Pruebas-142%20OK-15803D?style=for-the-badge" alt="142 pruebas">
 </p>
 
 <p align="center">
@@ -32,8 +32,8 @@ El sistema reemplaza el control manual del inventario de una botillería. Las pa
 | **Usuarios** | Roles Admin y Trabajador, inicio de sesión con bloqueo por intentos fallidos, perfil con el rol, cambio de contraseña | |
 | **Productos** | Registro, edición, baja lógica, búsqueda por código, nombre o categoría; escaneo con la cámara | |
 | **Ventas** | Caja con lector o cámara, total automático, medio de pago, confirmación de edad en alcohol, comprobante, anulación con motivo | HU-13 a HU-18 |
-| **Inventario** | Stock actual con alerta de stock bajo, historial de movimientos con usuario, ajuste manual (mermas) | HU-10 a HU-12 |
-| **Compras** | Proveedores y registro de compras que suman stock | HU-20, HU-21 |
+| **Inventario** | Stock actual con alerta (stock en el mínimo o en 0), historial con enlace a su venta o compra, ajustes por tipo (rotura, vencido, robo, conteo físico) con total de unidades por período | HU-10 a HU-12 |
+| **Compras** | Proveedores con RUT validado y nombre único; compras con factura o boleta, costo unitario y total, vencimiento por lote, anulación con motivo y lista de productos por vencer | HU-20, HU-21 |
 | **Reportes** | Ventas por período, medio de pago y vendedor; productos más y menos vendidos; exportación a CSV | |
 | **Panel** | Ventas del día, ticket promedio, stock bajo y últimas ventas | |
 
@@ -64,6 +64,8 @@ erDiagram
     USUARIO ||--o{ VENTA : anula
     VENTA ||--|{ DETALLE_VENTA : contiene
     PRODUCTO ||--o{ DETALLE_VENTA : se_vende_en
+    VENTA |o--o{ MOVIMIENTO_STOCK : origina
+    COMPRA |o--o{ MOVIMIENTO_STOCK : origina
 
     CATEGORIA {
         string nombre UK
@@ -82,6 +84,7 @@ erDiagram
         string tipo
         int cantidad
         string motivo
+        string tipo_ajuste
     }
     VENTA {
         date fecha
@@ -95,11 +98,21 @@ erDiagram
         int cantidad
         int precio_unitario
     }
+    PROVEEDOR {
+        string nombre
+        string rut UK
+    }
     COMPRA {
         date fecha
+        string tipo_documento
+        string numero_documento
+        string estado
+        string motivo_anulacion
     }
     DETALLE_COMPRA {
         int cantidad
+        int costo_unitario
+        date fecha_vencimiento
     }
 ```
 
@@ -250,7 +263,7 @@ Con SQLite también basta copiar `db.sqlite3` con el servidor detenido; con Post
 python manage.py test
 ```
 
-118 pruebas automáticas: usuarios, seguridad del login, perfil, restablecimiento de claves y configuración (38), productos (15), inventario (17), compras (16), ventas (27) y reportes (5). Cubren permisos por rol, cálculo de totales, stock justo e insuficiente, transacciones que no quedan a medias, doble envío, datos inválidos (campos vacíos, fechas futuras o inválidas, correos mal escritos), reglas en la base de datos, idempotencia de `seed_demo` y respaldo/restauración.
+142 pruebas automáticas: usuarios, seguridad del login, perfil, restablecimiento de claves y configuración (38), productos (15), inventario (23), compras (34), ventas (27) y reportes (5). Cubren permisos por rol, cálculo de totales, stock justo e insuficiente, transacciones que no quedan a medias, doble envío, datos inválidos (campos vacíos, fechas futuras o inválidas, correos mal escritos), reglas en la base de datos, idempotencia de `seed_demo` y respaldo/restauración.
 
 ## Flujo de trabajo en Git
 

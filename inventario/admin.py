@@ -32,6 +32,6 @@ class SoloLecturaInline(admin.TabularInline):
 
 @admin.register(MovimientoStock)
 class MovimientoStockAdmin(SoloLecturaAdmin):
-    list_display = ('fecha', 'producto', 'tipo', 'cantidad', 'motivo')
-    list_filter = ('tipo',)
+    list_display = ('fecha', 'producto', 'tipo', 'cantidad', 'tipo_ajuste', 'motivo')
+    list_filter = ('tipo', 'tipo_ajuste')
     search_fields = ('producto__nombre', 'motivo')

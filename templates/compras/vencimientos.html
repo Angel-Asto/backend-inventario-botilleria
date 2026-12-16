@@ -1,0 +1,33 @@
+{% extends 'base.html' %}
+{% block titulo %}Productos por vencer | Botillería{% endblock %}
+{% block contenido %}
+<div class="d-flex justify-content-between align-items-center mb-3">
+  <h1 class="h3 m-0">Productos por vencer</h1>
+  <a class="btn btn-outline-secondary" href="{% url 'compras:compra_lista' %}">Volver a compras</a>
+</div>
+<p class="text-muted small">Lotes comprados que vencen en los próximos {{ dias }} días o que ya vencieron, de productos que todavía tienen stock.
+  Si un lote vencido ya no está en bodega, ignóralo; si sigue ahí, sácalo con un <a href="{% url 'inventario:ajuste' %}">ajuste de tipo "Vencido"</a>.</p>
+<div class="table-responsive">
+<table class="table table-striped align-middle">
+  <thead><tr><th>Vence el</th><th>Producto</th><th>Unidades del lote</th><th>Stock actual</th><th>Compra</th><th></th></tr></thead>
+  <tbody>
+  {% for d in object_list %}
+    <tr>
+      <td>{{ d.fecha_vencimiento|date:"d/m/Y" }}</td><td>{{ d.producto.nombre }}</td><td>{{ d.cantidad }}</td><td>{{ d.producto.stock }}</td>
+      <td><a href="{% url 'compras:compra_detalle' d.compra.pk %}">N° {{ d.compra.pk }}</a> · {{ d.compra.proveedor }}</td>
+      <td>{% if d.fecha_vencimiento < hoy %}<span class="badge bg-danger">Vencido</span>{% else %}<span class="badge bg-warning text-dark">Vence pronto</span>{% endif %}</td>
+    </tr>
+  {% empty %}
+    <tr><td colspan="6" class="text-center text-muted">Nada vence en los próximos {{ dias }} días.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% if is_paginated %}
+<nav><ul class="pagination">
+  {% if page_obj.has_previous %}<li class="page-item"><a class="page-link" href="?page={{ page_obj.previous_page_number }}">Anterior</a></li>{% endif %}
+  <li class="page-item disabled"><span class="page-link">{{ page_obj.number }} / {{ paginator.num_pages }}</span></li>
+  {% if page_obj.has_next %}<li class="page-item"><a class="page-link" href="?page={{ page_obj.next_page_number }}">Siguiente</a></li>{% endif %}
+</ul></nav>
+{% endif %}
+{% endblock %}

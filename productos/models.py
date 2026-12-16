@@ -45,6 +45,9 @@ class Producto(models.Model):
 
     objects = ProductoManager()  # clave natural: el código de barras
 
+    # Alerta cuando el stock llega al mínimo (no solo cuando baja de él). Con mínimo 0, alerta al quedar en 0.
+    FILTRO_STOCK_BAJO = models.Q(stock__lte=models.F('stock_minimo'))
+
     class Meta:
         ordering = ['nombre']
         constraints = [
@@ -53,7 +56,7 @@ class Producto(models.Model):
 
     @property
     def stock_bajo(self):
-        return self.stock < self.stock_minimo
+        return self.stock <= self.stock_minimo
 
     def natural_key(self):
         return (self.codigo_barras,)

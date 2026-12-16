@@ -1,17 +1,46 @@
 {% extends 'base.html' %}
+{% load formato %}
 {% block titulo %}Compra {{ object.pk }} | Botillería{% endblock %}
 {% block contenido %}
 <div class="d-flex justify-content-between align-items-center mb-3">
-  <h1 class="h3 m-0">Compra N° {{ object.pk }}</h1>
+  <h1 class="h3 m-0">Compra N° {{ object.pk }}
+    {% if object.anulada %}<span class="badge bg-danger align-middle">Anulada</span>{% endif %}</h1>
   <a class="btn btn-outline-secondary" href="{% url 'compras:compra_lista' %}">Volver</a>
 </div>
 <div class="card card-body">
-  <p class="mb-1"><strong>Proveedor:</strong> {{ object.proveedor }}</p>
+  {% if object.anulada %}
+  <div class="alert alert-danger">
+    Anulada el {{ object.anulada_en|date:"d/m/Y H:i" }} por {{ object.anulada_por.username|default:"—" }}.
+    Motivo: {{ object.motivo_anulacion }}
+  </div>
+  {% endif %}
+  <p class="mb-1"><strong>Proveedor:</strong> {{ object.proveedor }}{% if object.proveedor.rut %} (RUT {{ object.proveedor.rut }}){% endif %}</p>
+  <p class="mb-1"><strong>Documento:</strong> {% if object.numero_documento %}{{ object.get_tipo_documento_display }} N° {{ object.numero_documento }}{% else %}—{% endif %}</p>
   <p class="mb-1"><strong>Fecha:</strong> {{ object.fecha|date:"d/m/Y" }}</p>
   <p><strong>Registrada por:</strong> {{ object.registrada_por.username|default:"—" }}</p>
+  <div class="table-responsive">
   <table class="table">
-    <thead><tr><th>Producto</th><th>Cantidad</th></tr></thead>
-    <tbody>{% for d in object.detalles.all %}<tr><td>{{ d.producto }}</td><td>{{ d.cantidad }}</td></tr>{% endfor %}</tbody>
+    <thead><tr><th>Producto</th><th>Cantidad</th><th>Costo unitario</th><th>Subtotal</th><th>Vence el</th></tr></thead>
+    <tbody>{% for d in object.detalles.all %}
+      <tr>
+        <td>{{ d.producto }}</td><td>{{ d.cantidad }}</td>
+        <td>{% if d.costo_unitario %}{{ d.costo_unitario|pesos }}{% else %}—{% endif %}</td>
+        <td>{% if d.subtotal %}{{ d.subtotal|pesos }}{% else %}—{% endif %}</td>
+        <td>{{ d.fecha_vencimiento|date:"d/m/Y"|default:"—" }}</td>
+      </tr>{% endfor %}
+    </tbody>
+    <tfoot><tr><th colspan="3" class="text-end">Total</th>
+      <th>{% if object.total is not None %}{{ object.total|pesos }}{% else %}—{% endif %}</th><th></th></tr></tfoot>
   </table>
+  </div>
+  {% if not object.anulada %}
+  <form method="post" action="{% url 'compras:compra_anular' object.pk %}" class="d-flex gap-2"
+        onsubmit="return confirm('¿Anular esta compra? Las unidades se restarán del stock.');">
+    {% csrf_token %}
+    <label class="visually-hidden" for="motivo">Motivo de la anulación</label>
+    <input class="form-control" id="motivo" name="motivo" maxlength="200" required placeholder="Motivo de la anulación (ej.: se digitó 100 en vez de 10)">
+    <button class="btn btn-danger text-nowrap">Anular compra</button>
+  </form>
+  {% endif %}
 </div>
 {% endblock %}
