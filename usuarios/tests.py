@@ -1,5 +1,5 @@
 from django.core.cache import cache
-from django.test import TestCase
+from django.test import Client, TestCase
 from django.urls import reverse
 
 from .forms import MAX_INTENTOS_IP, MAX_INTENTOS_USUARIO
@@ -419,3 +419,44 @@ class RestablecerClaveTests(TestCase):
         self.assertContains(r, self.url(self.trab))
         self.assertNotContains(r, self.url(self.root))
         self.assertNotContains(r, self.url(self.admin))
+
+
+class DesactivarUsuarioTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.admin = Usuario.objects.create_user('jefe', password=CLAVE, rol='admin')
+        cls.trab = Usuario.objects.create_user('cajero', password=CLAVE, rol='trabajador')
+        cls.root = Usuario.objects.create_superuser('root', password=CLAVE)
+
+    def url(self, u):
+        return reverse('usuarios:activar', args=[u.pk])
+
+    def test_desactivado_no_puede_iniciar_sesion_y_pierde_su_sesion(self):
+        cajero = Client()
+        self.assertTrue(cajero.login(username='cajero', password=CLAVE))
+        self.client.login(username='jefe', password=CLAVE)
+        self.client.post(self.url(self.trab))
+        self.trab.refresh_from_db()
+        self.assertFalse(self.trab.is_active)
+        self.assertEqual(cajero.get(reverse('ventas:caja')).status_code, 302)  # su sesión ya no sirve
+        self.assertFalse(Client().login(username='cajero', password=CLAVE))
+
+    def test_se_puede_reactivar(self):
+        self.client.login(username='jefe', password=CLAVE)
+        self.client.post(self.url(self.trab))
+        self.client.post(self.url(self.trab))
+        self.trab.refresh_from_db()
+        self.assertTrue(self.trab.is_active)
+
+    def test_no_se_desactiva_a_si_mismo_ni_a_un_superusuario(self):
+        self.client.login(username='jefe', password=CLAVE)
+        self.client.post(self.url(self.admin))
+        self.assertEqual(self.client.post(self.url(self.root)).status_code, 403)
+        self.admin.refresh_from_db(); self.root.refresh_from_db()
+        self.assertTrue(self.admin.is_active and self.root.is_active)
+
+    def test_trabajador_no_puede_desactivar_ni_por_get(self):
+        self.client.login(username='cajero', password=CLAVE)
+        self.assertEqual(self.client.post(self.url(self.admin)).status_code, 403)
+        self.client.login(username='jefe', password=CLAVE)
+        self.assertEqual(self.client.get(self.url(self.trab)).status_code, 405)

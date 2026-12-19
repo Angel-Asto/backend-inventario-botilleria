@@ -6,6 +6,7 @@ from django.contrib.auth.views import LoginView, PasswordChangeView
 from django.core.exceptions import PermissionDenied
 from django.shortcuts import get_object_or_404, redirect
 from django.urls import reverse_lazy
+from django.views import View
 from django.views.generic import CreateView, FormView, ListView, TemplateView, UpdateView
 
 from .forms import CambioContrasenaForm, LoginForm, PerfilForm, RestablecerClaveForm, UsuarioCreacionForm
@@ -19,7 +20,8 @@ PERMISOS_POR_ROL = {
         'Registrar ventas y anularlas indicando un motivo',
         'Administrar productos, categorías, proveedores y compras',
         'Ajustar el stock y ver el historial de movimientos',
-        'Ver los reportes de todo el local y crear usuarios',
+        'Cerrar la caja del día',
+        'Ver los reportes de todo el local, crear usuarios y desactivarlos',
         'Restablecer la contraseña de otros usuarios (confirmando con la suya)',
     ],
     Usuario.Rol.TRABAJADOR: [
@@ -152,3 +154,24 @@ class UsuarioRestablecerClaveView(AdminRequeridoMixin, FormView):
         messages.success(self.request, f'Contraseña de {self.usuario.username} restablecida. '
                                        'Entrégasela en persona; podrá cambiarla desde su perfil.')
         return super().form_valid(form)
+
+
+class UsuarioActivarView(AdminRequeridoMixin, View):
+    """Desactiva o reactiva una cuenta. Una cuenta inactiva no puede iniciar sesión y sus sesiones abiertas caducan.
+
+    No se borra: sus ventas y movimientos siguen mostrando quién los hizo.
+    """
+
+    def post(self, request, pk):
+        usuario = get_object_or_404(Usuario, pk=pk)
+        if usuario == request.user:
+            messages.error(request, 'No puedes desactivar tu propia cuenta.')
+            return redirect('usuarios:lista')
+        if usuario.is_superuser and not request.user.is_superuser:
+            raise PermissionDenied
+        usuario.is_active = not usuario.is_active
+        usuario.save(update_fields=['is_active'])
+        estado = 'reactivada' if usuario.is_active else 'desactivada'
+        log.warning('Cuenta %s: admin=%s usuario=%s', estado, request.user.username, usuario.username)
+        messages.success(request, f'Cuenta de {usuario.username} {estado}.')
+        return redirect('usuarios:lista')

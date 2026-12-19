@@ -17,7 +17,15 @@
       <td class="text-end">
         {% if u == user %}<span class="small text-muted">Tú</span>
         {% elif u.is_superuser and not user.is_superuser %}<span class="small text-muted">Superusuario</span>
-        {% else %}<a class="btn btn-sm btn-outline-secondary" href="{% url 'usuarios:restablecer_clave' u.pk %}"><i class="bi bi-key" aria-hidden="true"></i> Restablecer clave</a>{% endif %}
+        {% else %}
+        <a class="btn btn-sm btn-outline-secondary" href="{% url 'usuarios:restablecer_clave' u.pk %}"><i class="bi bi-key" aria-hidden="true"></i> Restablecer clave</a>
+        <form method="post" action="{% url 'usuarios:activar' u.pk %}" class="d-inline"
+              onsubmit="return confirm('{% if u.is_active %}¿Desactivar a {{ u.username }}? No podrá iniciar sesión.{% else %}¿Reactivar a {{ u.username }}?{% endif %}');">
+          {% csrf_token %}
+          {% if u.is_active %}<button class="btn btn-sm btn-outline-danger"><i class="bi bi-person-x" aria-hidden="true"></i> Desactivar</button>
+          {% else %}<button class="btn btn-sm btn-outline-success"><i class="bi bi-person-check" aria-hidden="true"></i> Reactivar</button>{% endif %}
+        </form>
+        {% endif %}
       </td>
     </tr>
   {% endfor %}
