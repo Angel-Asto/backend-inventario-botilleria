@@ -1,3 +1,5 @@
+import logging
+
 from django.contrib import messages
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.db import transaction
@@ -11,7 +13,9 @@ from inventario.servicios import registrar_movimiento
 from usuarios.views import AdminRequeridoMixin
 
 from .forms import CategoriaForm, ProductoForm
-from .models import Categoria, Producto
+from .models import CambioCategoria, Categoria, HistorialPrecio, Producto
+
+log = logging.getLogger('seguridad')
 
 
 # ---------- Productos ----------
@@ -71,9 +75,20 @@ class ProductoEditarView(AdminRequeridoMixin, UpdateView):
     success_url = reverse_lazy('productos:lista')
     extra_context = {'titulo': 'Editar producto', 'volver': reverse_lazy('productos:lista')}
 
+    def get_context_data(self, **kwargs):
+        ctx = super().get_context_data(**kwargs)
+        ctx['historial_precios'] = self.object.historial_precios.select_related('usuario')[:10]
+        return ctx
+
     def form_valid(self, form):
+        precio_anterior = Producto.objects.values_list('precio', flat=True).get(pk=self.object.pk)
+        with transaction.atomic():
+            respuesta = super().form_valid(form)
+            if self.object.precio != precio_anterior:  # queda registro de cuánto era y quién lo cambió
+                HistorialPrecio.objects.create(producto=self.object, precio_anterior=precio_anterior,
+                                               precio_nuevo=self.object.precio, usuario=self.request.user)
         messages.success(self.request, 'Producto actualizado correctamente.')
-        return super().form_valid(form)
+        return respuesta
 
 
 class ProductoBajaView(AdminRequeridoMixin, DetailView):
@@ -83,6 +98,11 @@ class ProductoBajaView(AdminRequeridoMixin, DetailView):
 
     def post(self, request, *args, **kwargs):
         producto = self.get_object()
+        if producto.activo and producto.stock > 0:
+            # Si se diera de baja con stock, esas unidades desaparecerían del inventario sin registrar la salida.
+            messages.error(request, f'No se puede dar de baja: {producto.nombre} todavía tiene {producto.stock} '
+                                    'unidades. Regístralas primero como salida con un ajuste de stock.')
+            return redirect('productos:baja', pk=producto.pk)
         producto.activo = not producto.activo
         producto.save(update_fields=['activo'])
         estado = 'reactivado' if producto.activo else 'dado de baja'
@@ -94,6 +114,11 @@ class ProductoBajaView(AdminRequeridoMixin, DetailView):
 class CategoriaListaView(AdminRequeridoMixin, ListView):
     model = Categoria
     template_name = 'productos/categoria_lista.html'
+
+    def get_context_data(self, **kwargs):
+        ctx = super().get_context_data(**kwargs)
+        ctx['cambios'] = CambioCategoria.objects.select_related('categoria', 'usuario')[:10]
+        return ctx
 
 
 class CategoriaCrearView(AdminRequeridoMixin, CreateView):
@@ -115,8 +140,17 @@ class CategoriaEditarView(AdminRequeridoMixin, UpdateView):
     extra_context = {'titulo': 'Editar categoría', 'volver': reverse_lazy('productos:categoria_lista')}
 
     def form_valid(self, form):
+        antes = Categoria.objects.values_list('es_alcoholica', flat=True).get(pk=self.object.pk)
+        with transaction.atomic():
+            respuesta = super().form_valid(form)
+            if self.object.es_alcoholica != antes:
+                CambioCategoria.objects.create(categoria=self.object, es_alcoholica_antes=antes,
+                                               es_alcoholica_despues=self.object.es_alcoholica,
+                                               usuario=self.request.user)
+                log.warning('Categoría %s: es_alcoholica %s -> %s por %s', self.object.nombre, antes,
+                            self.object.es_alcoholica, self.request.user.username)
         messages.success(self.request, 'Categoría actualizada correctamente.')
-        return super().form_valid(form)
+        return respuesta
 
 
 class CategoriaEliminarView(AdminRequeridoMixin, DeleteView):

@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.core.validators import MinValueValidator
 from django.db import models
 
@@ -64,3 +65,37 @@ class Producto(models.Model):
 
     def __str__(self):
         return self.nombre
+
+
+class HistorialPrecio(models.Model):
+    """Cada cambio de precio: cuánto era, cuánto quedó, quién lo cambió y cuándo."""
+    producto = models.ForeignKey(Producto, on_delete=models.CASCADE, related_name='historial_precios')
+    precio_anterior = models.PositiveIntegerField()
+    precio_nuevo = models.PositiveIntegerField()
+    usuario = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='cambios_de_precio')
+    fecha = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-fecha', '-pk']
+        verbose_name = 'cambio de precio'
+        verbose_name_plural = 'historial de precios'
+
+    def __str__(self):
+        return f'{self.producto}: {self.precio_anterior} -> {self.precio_nuevo}'
+
+
+class CambioCategoria(models.Model):
+    """Registro de los cambios en "es alcohólica": de eso depende que la caja pida la mayoría de edad."""
+    categoria = models.ForeignKey(Categoria, on_delete=models.CASCADE, related_name='cambios')
+    es_alcoholica_antes = models.BooleanField()
+    es_alcoholica_despues = models.BooleanField()
+    usuario = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='cambios_de_categoria')
+    fecha = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-fecha', '-pk']
+        verbose_name = 'cambio de categoría'
+        verbose_name_plural = 'cambios de categorías'
+
+    def __str__(self):
+        return f'{self.categoria}: alcohólica {self.es_alcoholica_antes} -> {self.es_alcoholica_despues}'

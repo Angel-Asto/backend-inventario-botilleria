@@ -1,6 +1,8 @@
 from django.contrib import admin
 
-from .models import Categoria, Producto
+from inventario.admin import SoloLecturaAdmin
+
+from .models import CambioCategoria, Categoria, HistorialPrecio, Producto
 
 
 @admin.register(Categoria)
@@ -17,3 +19,14 @@ class ProductoAdmin(admin.ModelAdmin):
 
     def has_delete_permission(self, request, obj=None):
         return False  # los productos se dan de baja, no se borran
+
+
+@admin.register(HistorialPrecio)
+class HistorialPrecioAdmin(SoloLecturaAdmin):  # se registra solo desde la aplicación
+    list_display = ('fecha', 'producto', 'precio_anterior', 'precio_nuevo', 'usuario')
+    search_fields = ('producto__nombre',)
+
+
+@admin.register(CambioCategoria)
+class CambioCategoriaAdmin(SoloLecturaAdmin):
+    list_display = ('fecha', 'categoria', 'es_alcoholica_antes', 'es_alcoholica_despues', 'usuario')

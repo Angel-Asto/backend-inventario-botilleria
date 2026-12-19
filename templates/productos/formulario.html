@@ -1,4 +1,5 @@
 {% extends 'base.html' %}
+{% load formato %}
 {% block titulo %}{{ titulo }} | Botillería{% endblock %}
 {% block contenido %}
 <h1 class="h3 mb-3">{{ titulo }}</h1>
@@ -12,7 +13,19 @@
   <div id="aviso" class="text-danger small mt-2"></div>
   {% include 'includes/escaner_camara.html' %}
   {% endif %}
-</div></div></div>
+</div></div>
+{% if historial_precios %}
+<div class="card mt-3"><div class="card-body">
+  <h2 class="h6">Historial de precios</h2>
+  <table class="table table-sm mb-0">
+    <thead><tr><th>Fecha</th><th>Antes</th><th>Después</th><th>Cambiado por</th></tr></thead>
+    <tbody>{% for h in historial_precios %}
+      <tr><td>{{ h.fecha|date:"d/m/Y H:i" }}</td><td>{{ h.precio_anterior|pesos }}</td><td>{{ h.precio_nuevo|pesos }}</td><td>{{ h.usuario.username }}</td></tr>
+    {% endfor %}</tbody>
+  </table>
+</div></div>
+{% endif %}
+</div>
 
 {% if form.codigo_barras %}
 <script>
