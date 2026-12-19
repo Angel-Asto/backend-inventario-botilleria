@@ -21,5 +21,16 @@
   {% endfor %}
   </tbody>
 </table></div>
+{% if cambios %}
+<h2 class="h6 mt-4">Cambios en «es alcohólica»</h2>
+<div class="table-responsive"><table class="table table-sm align-middle">
+  <thead><tr><th>Fecha</th><th>Categoría</th><th>Cambio</th><th>Hecho por</th></tr></thead>
+  <tbody>{% for c in cambios %}
+    <tr><td>{{ c.fecha|date:"d/m/Y H:i" }}</td><td>{{ c.categoria }}</td>
+      <td>{% if c.es_alcoholica_despues %}Pasó a alcohólica{% else %}<span class="text-danger">Dejó de ser alcohólica</span>{% endif %}</td>
+      <td>{{ c.usuario.username }}</td></tr>
+  {% endfor %}</tbody>
+</table></div>
+{% endif %}
 <a class="btn btn-outline-secondary" href="{% url 'productos:lista' %}">Volver a productos</a>
 {% endblock %}
