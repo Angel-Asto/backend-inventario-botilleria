@@ -1,14 +1,18 @@
+from datetime import timedelta
+
 from django.test import TestCase
 from django.urls import reverse
+from django.utils import timezone
 
 from inventario.models import MovimientoStock
 from productos.models import Categoria, Producto
 from usuarios.models import Usuario
 
-from .models import Venta
+from .models import CierreCaja, Venta
+from .servicios import registrar_venta
 
 
-class VentaTests(TestCase):
+class BaseVenta(TestCase):
     @classmethod
     def setUpTestData(cls):
         cerv = Categoria.objects.create(nombre='Cervezas', es_alcoholica=True)
@@ -25,10 +29,13 @@ class VentaTests(TestCase):
         return self.client.get(self.url).context['token']
 
     def vender(self, codigos, cantidades, **extra):
-        d = {'codigo': codigos, 'cantidad': cantidades, 'medio_pago': 'efectivo', 'token': self.token()}
+        d = {'codigo': codigos, 'cantidad': cantidades, 'medio_pago': 'efectivo', 'monto_recibido': '50000',
+             'token': self.token()}
         d.update(extra)
         return self.client.post(self.url, d)
 
+
+class VentaTests(BaseVenta):
     # --- acceso
     def test_caja_requiere_login(self):
         self.assertEqual(self.client.get(self.url).status_code, 302)
@@ -129,7 +136,8 @@ class VentaTests(TestCase):
 
     def test_doble_envio_no_crea_dos_ventas(self):
         self.client.login(username='trab', password='x12345678')
-        d = {'codigo': ['222'], 'cantidad': ['1'], 'medio_pago': 'efectivo', 'token': self.token()}
+        d = {'codigo': ['222'], 'cantidad': ['1'], 'medio_pago': 'efectivo', 'monto_recibido': '2000',
+             'token': self.token()}
         self.client.post(self.url, d)
         r = self.client.post(self.url, d)  # mismo formulario enviado otra vez
         self.assertRedirects(r, reverse('ventas:lista'))
@@ -228,3 +236,110 @@ class VentaTests(TestCase):
         self.client.login(username='trab', password='x12345678')
         hora = timezone.localtime(v.creada_en).strftime('%H:%M')
         self.assertContains(self.client.get(reverse('ventas:detalle', args=[v.pk])), hora)
+
+
+class VueltoTests(BaseVenta):
+    """En efectivo se ingresa lo que entrega el cliente: debe alcanzar y se calcula el vuelto."""
+
+    def setUp(self):
+        self.client.login(username='trab', password='x12345678')
+
+    def test_calcula_y_guarda_el_vuelto(self):
+        r = self.vender(['222'], ['2'], monto_recibido='5000', follow=True)
+        v = Venta.objects.get()
+        self.assertEqual((v.total, v.monto_recibido, v.vuelto), (3000, 5000, 2000))
+        self.assertContains(r, 'Vuelto: $2.000')
+
+    def test_monto_que_no_alcanza_se_rechaza(self):
+        r = self.vender(['222'], ['2'], monto_recibido='2000')
+        self.assertContains(r, 'El monto recibido no alcanza: faltan $1.000.')
+        self.assertEqual(Venta.objects.count(), 0)
+        self.cola.refresh_from_db()
+        self.assertEqual(self.cola.stock, 3)
+
+    def test_efectivo_exige_monto_y_tarjeta_no(self):
+        for monto in ('', 'abc', '-500'):
+            r = self.vender(['222'], ['1'], monto_recibido=monto)
+            self.assertContains(r, 'Ingresa el monto que entregó el cliente', msg_prefix=monto)
+        self.vender(['222'], ['1'], medio_pago='tarjeta', monto_recibido='')
+        v = Venta.objects.get()
+        self.assertEqual((v.medio_pago, v.monto_recibido, v.vuelto), ('tarjeta', None, None))
+
+    def test_monto_exagerado_se_rechaza(self):
+        r = self.vender(['222'], ['1'], monto_recibido='99999999')
+        self.assertContains(r, 'error de digitación')
+        self.assertEqual(Venta.objects.count(), 0)
+
+    def vender(self, codigos, cantidades, follow=False, **extra):
+        d = {'codigo': codigos, 'cantidad': cantidades, 'medio_pago': 'efectivo', 'token': self.token()}
+        d.update(extra)
+        return self.client.post(self.url, d, follow=follow)
+
+
+class AnulacionDelDiaTests(BaseVenta):
+    def setUp(self):
+        self.venta = registrar_venta(self.trab, {'222': 1}, 'tarjeta')
+        self.url_anular = reverse('ventas:anular', args=[self.venta.pk])
+        self.client.login(username='adm', password='x12345678')
+
+    def test_no_se_anula_una_venta_de_otro_dia(self):
+        Venta.objects.filter(pk=self.venta.pk).update(fecha=timezone.localdate() - timedelta(days=30))
+        r = self.client.post(self.url_anular, {'motivo': 'Error'}, follow=True)
+        self.assertContains(r, 'Solo se pueden anular ventas del día')
+        self.venta.refresh_from_db()
+        self.assertEqual(self.venta.estado, 'completada')
+
+    def test_venta_de_hoy_si_se_anula(self):
+        self.client.post(self.url_anular, {'motivo': 'Error'})
+        self.venta.refresh_from_db()
+        self.assertEqual(self.venta.estado, 'anulada')
+
+    def test_comprobante_no_ofrece_anular_ventas_antiguas(self):
+        Venta.objects.filter(pk=self.venta.pk).update(fecha=timezone.localdate() - timedelta(days=1))
+        r = self.client.get(reverse('ventas:detalle', args=[self.venta.pk]))
+        self.assertNotContains(r, 'Anular venta')
+        self.assertContains(r, 'Solo se anulan ventas del día')
+
+
+class CierreCajaTests(BaseVenta):
+    def setUp(self):
+        registrar_venta(self.trab, {'222': 2}, 'efectivo', monto_recibido=5000)  # 3.000 en efectivo
+        registrar_venta(self.trab, {'111': 1}, 'tarjeta', mayor_edad=True)      # 1.000 con tarjeta
+        anulada = registrar_venta(self.trab, {'222': 1}, 'efectivo', monto_recibido=1500)
+        Venta.objects.filter(pk=anulada.pk).update(estado='anulada')            # no cuenta
+        self.url_cierre = reverse('ventas:cierre')
+
+    def test_solo_admin(self):
+        self.client.login(username='trab', password='x12345678')
+        self.assertEqual(self.client.get(self.url_cierre).status_code, 403)
+
+    def test_cierre_que_cuadra(self):
+        self.client.login(username='adm', password='x12345678')
+        r = self.client.get(self.url_cierre)
+        self.assertEqual(r.context['resumen'], {'efectivo': 3000, 'tarjeta': 1000, 'cantidad': 2})
+        r = self.client.post(self.url_cierre, {'fondo_inicial': 10000, 'efectivo_contado': 13000}, follow=True)
+        self.assertContains(r, 'el efectivo cuadra')
+        c = CierreCaja.objects.get()
+        self.assertEqual((c.efectivo_esperado, c.diferencia, c.cerrada_por), (13000, 0, self.admin))
+
+    def test_diferencia_exige_observacion(self):
+        self.client.login(username='adm', password='x12345678')
+        r = self.client.post(self.url_cierre, {'fondo_inicial': 10000, 'efectivo_contado': 12000})
+        self.assertContains(r, 'explica la diferencia')
+        self.assertFalse(CierreCaja.objects.exists())
+        r = self.client.post(self.url_cierre, {'fondo_inicial': 10000, 'efectivo_contado': 12000,
+                                               'observacion': 'Vuelto mal dado'}, follow=True)
+        self.assertContains(r, 'faltan $1.000')
+        self.assertEqual(CierreCaja.objects.get().diferencia, -1000)
+
+    def test_despues_del_cierre_no_se_vende_ni_se_anula_ni_se_cierra_otra_vez(self):
+        self.client.login(username='adm', password='x12345678')
+        self.client.post(self.url_cierre, {'fondo_inicial': 0, 'efectivo_contado': 3000})
+        r = self.vender(['222'], ['1'])
+        self.assertContains(r, 'La caja de hoy ya está cerrada')
+        self.assertEqual(Venta.objects.count(), 3)
+        v = Venta.objects.filter(estado='completada').first()
+        r = self.client.post(reverse('ventas:anular', args=[v.pk]), {'motivo': 'x'}, follow=True)
+        self.assertContains(r, 'La caja de hoy ya está cerrada')
+        self.client.post(self.url_cierre, {'fondo_inicial': 0, 'efectivo_contado': 3000})
+        self.assertEqual(CierreCaja.objects.count(), 1)

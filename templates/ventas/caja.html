@@ -41,11 +41,22 @@
         </select>
       </div>
 
+      <div class="mb-3 d-none" id="bloque-efectivo">
+        <label class="form-label" for="monto_recibido">Monto recibido</label>
+        <div class="input-group">
+          <span class="input-group-text">$</span>
+          <input class="form-control" type="number" min="0" step="1" inputmode="numeric" name="monto_recibido"
+                 id="monto_recibido" value="{{ monto_recibido }}" placeholder="Lo que entrega el cliente">
+        </div>
+        <div class="mt-1 fw-semibold" id="vuelto" aria-live="polite"></div>
+      </div>
+
       <div class="form-check mb-3 d-none" id="bloque-edad">
         <input class="form-check-input" type="checkbox" name="mayor_edad" id="mayor_edad">
         <label class="form-check-label" for="mayor_edad">Confirmo que el cliente es mayor de 18 años (venta de alcohol).</label>
       </div>
 
+      {% if caja_cerrada %}<div class="alert alert-secondary">La caja de hoy ya está cerrada.</div>{% endif %}
       <button class="btn btn-acc btn-lg" id="pagar" disabled>Pagar</button>
     </form>
   </div>
@@ -87,8 +98,28 @@
     });
     document.getElementById('total').textContent = pesos(total);
     document.getElementById('bloque-edad').classList.toggle('d-none', !alcohol);
-    document.getElementById('pagar').disabled = !hay;
+    totalActual = total;
+    calcularVuelto();
+    document.getElementById('pagar').disabled = !hay || CAJA_CERRADA;
   }
+
+  // Efectivo: pide el monto recibido y muestra el vuelto (el servidor vuelve a validarlo).
+  var CAJA_CERRADA = {{ caja_cerrada|yesno:"true,false" }};
+  var totalActual = 0;
+  var medio = document.getElementById('medio_pago');
+  var recibido = document.getElementById('monto_recibido');
+  var vuelto = document.getElementById('vuelto');
+  function calcularVuelto() {
+    var efectivo = medio.value === 'efectivo';
+    document.getElementById('bloque-efectivo').classList.toggle('d-none', !efectivo);
+    recibido.required = efectivo;
+    if (!efectivo || recibido.value === '') { vuelto.textContent = ''; return; }
+    var diferencia = (parseInt(recibido.value, 10) || 0) - totalActual;
+    vuelto.className = 'mt-1 fw-semibold ' + (diferencia < 0 ? 'text-danger' : 'text-success');
+    vuelto.textContent = diferencia < 0 ? 'Faltan ' + pesos(-diferencia) : 'Vuelto: ' + pesos(diferencia);
+  }
+  medio.addEventListener('change', calcularVuelto);
+  recibido.addEventListener('input', calcularVuelto);
 
   // Si el servidor rechazó la venta (falta confirmar edad, medio de pago, stock…), se recupera el carrito.
   JSON.parse(document.getElementById('carrito-inicial').textContent).forEach(function (p) {

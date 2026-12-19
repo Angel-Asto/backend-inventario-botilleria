@@ -10,4 +10,5 @@ urlpatterns = [
     path('historial/', views.VentaListaView.as_view(), name='lista'),
     path('<int:pk>/', views.VentaDetalleView.as_view(), name='detalle'),
     path('<int:pk>/anular/', views.VentaAnularView.as_view(), name='anular'),
+    path('cierre/', views.CierreCajaView.as_view(), name='cierre'),
 ]

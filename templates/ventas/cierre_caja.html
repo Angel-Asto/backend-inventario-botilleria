@@ -1,0 +1,56 @@
+{% extends 'base.html' %}
+{% load formato %}
+{% block titulo %}Cierre de caja | Botillería{% endblock %}
+{% block contenido %}
+<h1 class="h3 mb-3">Cierre de caja · {{ hoy|date:"d/m/Y" }}</h1>
+<div class="row g-3">
+  <div class="col-lg-6">
+    <div class="card"><div class="card-body">
+      <h2 class="h6">Ventas de hoy</h2>
+      <dl class="row mb-0">
+        <dt class="col-7">Ventas completadas</dt><dd class="col-5 text-end">{{ resumen.cantidad }}</dd>
+        <dt class="col-7">En efectivo</dt><dd class="col-5 text-end">{{ resumen.efectivo|pesos }}</dd>
+        <dt class="col-7">Con tarjeta</dt><dd class="col-5 text-end">{{ resumen.tarjeta|pesos }}</dd>
+      </dl>
+    </div></div>
+  </div>
+  <div class="col-lg-6">
+    <div class="card"><div class="card-body">
+    {% if cierre_hoy %}
+      <h2 class="h6">Caja cerrada por {{ cierre_hoy.cerrada_por.username }} a las {{ cierre_hoy.cerrada_en|time:"H:i" }}</h2>
+      <dl class="row mb-0">
+        <dt class="col-7">Fondo inicial</dt><dd class="col-5 text-end">{{ cierre_hoy.fondo_inicial|pesos }}</dd>
+        <dt class="col-7">Efectivo esperado</dt><dd class="col-5 text-end">{{ cierre_hoy.efectivo_esperado|pesos }}</dd>
+        <dt class="col-7">Efectivo contado</dt><dd class="col-5 text-end">{{ cierre_hoy.efectivo_contado|pesos }}</dd>
+        <dt class="col-7">Diferencia</dt>
+        <dd class="col-5 text-end fw-bold {% if cierre_hoy.diferencia < 0 %}text-danger{% elif cierre_hoy.diferencia > 0 %}text-warning{% else %}text-success{% endif %}">{{ cierre_hoy.diferencia|pesos }}</dd>
+      </dl>
+      {% if cierre_hoy.observacion %}<p class="small mt-2 mb-0">Observación: {{ cierre_hoy.observacion }}</p>{% endif %}
+    {% else %}
+      <h2 class="h6">Cerrar la caja</h2>
+      <p class="small text-muted">Efectivo esperado = fondo inicial + ventas en efectivo ({{ resumen.efectivo|pesos }}).
+        Después del cierre no se registran ni se anulan ventas de hoy.</p>
+      <form method="post" onsubmit="return confirm('¿Cerrar la caja de hoy? No se podrán registrar más ventas hoy.');">
+        {% csrf_token %}
+        {% include 'includes/campos.html' %}
+        <button class="btn btn-acc" type="submit">Cerrar caja</button>
+      </form>
+    {% endif %}
+    </div></div>
+  </div>
+</div>
+
+<h2 class="h6 mt-4">Cierres anteriores</h2>
+<div class="table-responsive"><table class="table table-sm table-striped align-middle">
+  <thead><tr><th>Fecha</th><th>Esperado</th><th>Contado</th><th>Diferencia</th><th>Cerrada por</th><th>Observación</th></tr></thead>
+  <tbody>
+  {% for c in cierres %}
+    <tr><td>{{ c.fecha|date:"d/m/Y" }}</td><td>{{ c.efectivo_esperado|pesos }}</td><td>{{ c.efectivo_contado|pesos }}</td>
+      <td class="{% if c.diferencia < 0 %}text-danger{% endif %}">{{ c.diferencia|pesos }}</td>
+      <td>{{ c.cerrada_por.username }}</td><td>{{ c.observacion|default:"—" }}</td></tr>
+  {% empty %}
+    <tr><td colspan="6" class="text-center text-muted">Aún no hay cierres.</td></tr>
+  {% endfor %}
+  </tbody>
+</table></div>
+{% endblock %}

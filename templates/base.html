@@ -25,6 +25,9 @@
     <a class="m prim" href="{% url 'usuarios:inicio' %}"><i class="bi bi-speedometer2"></i><span>Panel</span></a>
     <a class="m prim" href="{% url 'ventas:caja' %}"><i class="bi bi-upc-scan"></i><span>Nueva venta</span></a>
     <a class="m" href="{% url 'ventas:lista' %}"><i class="bi bi-receipt"></i><span>Historial de ventas</span></a>
+    {% if user.es_admin %}
+    <a class="m" href="{% url 'ventas:cierre' %}"><i class="bi bi-cash-coin"></i><span>Cierre de caja</span></a>
+    {% endif %}
 
     <div class="grp">Inventario</div>
     <a class="m prim" href="{% url 'productos:lista' %}"><i class="bi bi-box-seam"></i><span>Productos</span></a>

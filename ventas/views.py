@@ -6,13 +6,16 @@ from django.core.cache import cache
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views import View
-from django.views.generic import DetailView, ListView
+from django.utils import timezone
+from django.views.generic import DetailView, FormView, ListView
 
 from productos.models import Producto
 from usuarios.views import AdminRequeridoMixin
 
-from .models import Venta
-from .servicios import MAX_CANTIDAD_POR_PRODUCTO, VentaInvalida, anular_venta, registrar_venta
+from .forms import CierreCajaForm
+from .models import CierreCaja, Venta
+from .servicios import (MAX_CANTIDAD_POR_PRODUCTO, VentaInvalida, anular_venta, caja_cerrada, cerrar_caja,
+                        registrar_venta, resumen_del_dia)
 
 
 def _datos_producto(p):
@@ -52,8 +55,9 @@ class CajaView(LoginRequiredMixin, View):
     """HU-13 a HU-15 y HU-17: escanear, totalizar, confirmar edad y cobrar."""
     template_name = 'ventas/caja.html'
 
-    def render_caja(self, request, carrito):
-        return render(request, self.template_name, {'carrito': carrito, 'token': _nuevo_token(request)})
+    def render_caja(self, request, carrito, monto_recibido=''):
+        return render(request, self.template_name, {'carrito': carrito, 'token': _nuevo_token(request),
+                                                    'caja_cerrada': caja_cerrada(), 'monto_recibido': monto_recibido})
 
     def get(self, request):
         return self.render_caja(request, [])
@@ -73,16 +77,24 @@ class CajaView(LoginRequiredMixin, View):
                 codigo = codigo.strip()
                 items[codigo] = items.get(codigo, 0) + n
 
+        medio_pago = request.POST.get('medio_pago')
+        recibido = (request.POST.get('monto_recibido') or '').strip().replace('.', '').replace('$', '')
         try:
-            venta = registrar_venta(request.user, items, request.POST.get('medio_pago'),
-                                    mayor_edad=bool(request.POST.get('mayor_edad')))
+            if medio_pago == Venta.MedioPago.EFECTIVO and not (recibido.isascii() and recibido.isdigit()):
+                raise VentaInvalida('Ingresa el monto que entregó el cliente para calcular el vuelto.')
+            monto = int(recibido[:9]) if recibido.isascii() and recibido.isdigit() else None
+            venta = registrar_venta(request.user, items, medio_pago, mayor_edad=bool(request.POST.get('mayor_edad')),
+                                    monto_recibido=monto)
         except VentaInvalida as e:
             productos = {p.codigo_barras: p for p in
                          Producto.objects.select_related('categoria').filter(codigo_barras__in=items, activo=True)}
             carrito = [dict(_datos_producto(productos[c]), cantidad=n) for c, n in items.items() if c in productos]
             messages.error(request, str(e))
-            return self.render_caja(request, carrito)
-        messages.success(request, 'Venta registrada.')
+            return self.render_caja(request, carrito, recibido)
+        if venta.vuelto is not None:
+            messages.success(request, f'Venta registrada. Vuelto: ${venta.vuelto:,}'.replace(',', '.'))
+        else:
+            messages.success(request, 'Venta registrada.')
         return redirect('ventas:detalle', pk=venta.pk)
 
 
@@ -109,6 +121,13 @@ class VentaDetalleView(LoginRequiredMixin, DetailView):
             qs = qs.filter(usuario=self.request.user)
         return qs
 
+    def get_context_data(self, **kwargs):
+        ctx = super().get_context_data(**kwargs)
+        v = self.object
+        ctx['puede_anular'] = (v.estado == Venta.Estado.COMPLETADA and v.fecha == timezone.localdate()
+                               and not caja_cerrada(v.fecha))
+        return ctx
+
 
 class VentaAnularView(AdminRequeridoMixin, View):
     """HU-16: anula la venta y devuelve el stock."""
@@ -125,3 +144,37 @@ class VentaAnularView(AdminRequeridoMixin, View):
         else:
             messages.error(request, 'La venta ya estaba anulada.')
         return redirect('ventas:detalle', pk=pk)
+
+
+class CierreCajaView(AdminRequeridoMixin, FormView):
+    """Cierre del día: efectivo esperado (fondo + ventas en efectivo) contra el efectivo contado."""
+    form_class = CierreCajaForm
+    template_name = 'ventas/cierre_caja.html'
+
+    def get_form_kwargs(self):
+        kwargs = super().get_form_kwargs()
+        kwargs['ventas_efectivo'] = resumen_del_dia(timezone.localdate())['efectivo']
+        return kwargs
+
+    def get_context_data(self, **kwargs):
+        ctx = super().get_context_data(**kwargs)
+        hoy = timezone.localdate()
+        ctx['hoy'] = hoy
+        ctx['resumen'] = resumen_del_dia(hoy)
+        ctx['cierre_hoy'] = CierreCaja.objects.filter(fecha=hoy).select_related('cerrada_por').first()
+        ctx['cierres'] = CierreCaja.objects.select_related('cerrada_por')[:15]
+        return ctx
+
+    def form_valid(self, form):
+        d = form.cleaned_data
+        try:
+            cierre = cerrar_caja(self.request.user, d['fondo_inicial'], d['efectivo_contado'], d['observacion'])
+        except VentaInvalida as e:
+            messages.error(self.request, str(e))
+            return redirect('ventas:cierre')
+        if cierre.diferencia == 0:
+            messages.success(self.request, 'Caja cerrada: el efectivo cuadra.')
+        else:
+            estado = 'sobran' if cierre.diferencia > 0 else 'faltan'
+            messages.warning(self.request, f'Caja cerrada: {estado} ${abs(cierre.diferencia):,}.'.replace(',', '.'))
+        return redirect('ventas:cierre')

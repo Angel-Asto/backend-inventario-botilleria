@@ -10,6 +10,9 @@
   <p class="mb-1"><strong>Fecha:</strong> {{ object.creada_en|date:"d/m/Y H:i" }}</p>
   <p class="mb-1"><strong>Vendedor:</strong> {{ object.usuario.username }}</p>
   <p class="mb-1"><strong>Pago:</strong> {{ object.get_medio_pago_display }}</p>
+  {% if object.monto_recibido is not None %}
+  <p class="mb-1"><strong>Recibido:</strong> {{ object.monto_recibido|pesos }} · <strong>Vuelto:</strong> {{ object.vuelto|pesos }}</p>
+  {% endif %}
   <p><strong>Estado:</strong> <span class="badge {% if object.estado == 'anulada' %}bg-secondary{% else %}bg-success{% endif %}">{{ object.get_estado_display }}</span></p>
   {% if object.estado == 'anulada' and object.anulada_en %}
   <div class="alert alert-warning">Anulada el {{ object.anulada_en|date:"d/m/Y H:i" }} por <b>{{ object.anulada_por.username }}</b>. Motivo: {{ object.motivo_anulacion }}</div>
@@ -26,7 +29,7 @@
   <div class="d-flex gap-2">
     <a class="btn btn-outline-secondary" href="{% url 'ventas:lista' %}">Volver</a>
     <button class="btn btn-outline-dark" onclick="window.print()">Imprimir</button>
-    {% if user.es_admin and object.estado == 'completada' %}
+    {% if user.es_admin and puede_anular %}
     <form method="post" action="{% url 'ventas:anular' object.pk %}" class="d-flex gap-2"
           onsubmit="return confirm('¿Anular esta venta? El stock volverá al inventario.');">
       {% csrf_token %}
@@ -34,6 +37,8 @@
       <input class="form-control" id="motivo" name="motivo" maxlength="200" required placeholder="Motivo de la anulación">
       <button class="btn btn-danger text-nowrap">Anular venta</button>
     </form>
+    {% elif user.es_admin and object.estado == 'completada' %}
+    <span class="small text-muted align-self-center">Solo se anulan ventas del día, antes del cierre de caja.</span>
     {% endif %}
   </div>
 </div>
